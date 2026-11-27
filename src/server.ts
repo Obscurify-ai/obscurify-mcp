@@ -101,7 +101,8 @@ export function createServer(config: Config): McpServer {
           maxTokens: a.max_tokens ?? 4096,
           temperature: a.temperature,
         });
-        return { content: [{ type: "text", text: completionText(c, a.show_reasoning) }] };
+        const notice = client.lowBalanceNotice();
+        return { content: [{ type: "text", text: completionText(c, a.show_reasoning) + (notice ? `\n\n[${notice}]` : "") }] };
       } catch (e) {
         return fail(e);
       }
@@ -143,7 +144,8 @@ export function createServer(config: Config): McpServer {
           maxTokens: a.max_tokens ?? 4096,
           temperature: a.temperature,
         });
-        return { content: [{ type: "text", text: completionText(c, a.show_reasoning) }] };
+        const notice = client.lowBalanceNotice();
+        return { content: [{ type: "text", text: completionText(c, a.show_reasoning) + (notice ? `\n\n[${notice}]` : "") }] };
       } catch (e) {
         return fail(e);
       }
@@ -198,9 +200,10 @@ export function createServer(config: Config): McpServer {
       const ok = results.filter((r) => r.status === "fulfilled").length;
       const total = results.reduce((s, r) => s + (r.status === "fulfilled" ? (r.value.cost ?? 0) : 0), 0);
       const footer = `${ok}/${models.length} models answered · total cost: $${total.toFixed(6)}`;
+      const notice = client.lowBalanceNotice();
       return {
         isError: ok === 0,
-        content: [{ type: "text", text: `${sections.join("\n\n---\n\n")}\n\n---\n${footer}` }],
+        content: [{ type: "text", text: `${sections.join("\n\n---\n\n")}\n\n---\n${footer}${notice ? `\n[${notice}]` : ""}` }],
       };
     },
   );
@@ -286,7 +289,8 @@ export function createServer(config: Config): McpServer {
           `Tokens this period: ${info.input_tokens_this_period} in / ${info.output_tokens_this_period} out\n` +
           `Frontier models: ${info.can_use_frontier_models ? "yes" : "no (Casual or Pro)"}\n` +
           `Uncensored models: ${info.can_use_uncensored_models ? "yes" : "no (Pro)"}` +
-          (info.next_charge_date ? `\nNext charge: ${info.next_charge_date}` : "");
+          (info.next_charge_date ? `\nNext charge: ${info.next_charge_date}` : "") +
+          (client.lowBalanceNotice() ? `\nWarning: ${client.lowBalanceNotice()}` : "");
         return { content: [{ type: "text", text }], structuredContent: { ...info } };
       } catch (e) {
         return fail(e);

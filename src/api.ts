@@ -78,6 +78,9 @@ export interface ModelInfo {
 
 export interface AccountInfo {
   balance_usd: number;
+  spendable_balance_usd?: number;
+  low_balance?: boolean;
+  low_balance_threshold_usd?: number;
   plan: string;
   included_credit_usd: number;
   included_credit_used_usd: number;
@@ -98,8 +101,14 @@ const CACHE_MS = 10 * 60 * 1000;
 
 export class ObscurifyClient {
   private modelsCache?: { at: number; models: ModelInfo[] };
+  private lowBalanceUsd: number | null = null;
 
   constructor(readonly config: Config) {}
+
+  lowBalanceNotice(): string | null {
+    if (this.lowBalanceUsd === null) return null;
+    return `Low balance ($${this.lowBalanceUsd.toFixed(2)} left). Add funds at ${SITE_URL} or with \`npx -y @obscurify/cli vouchers buy\`.`;
+  }
 
   /** Site root, for the non-/v1 account endpoints. */
   private get root(): string {
@@ -137,6 +146,13 @@ export class ObscurifyClient {
         throw new ObscurifyError(`Request timed out after ${Math.round(timeoutMs / 1000)}s.`);
       }
       throw new ObscurifyError(`Could not reach Obscurify.ai: ${err.message}`);
+    }
+    const lowHdr = res.headers.get("x-obscurify-balance-low");
+    if (lowHdr !== null) {
+      const n = Number(lowHdr);
+      if (Number.isFinite(n)) this.lowBalanceUsd = n;
+    } else if (init.auth && res.ok) {
+      this.lowBalanceUsd = null;
     }
     const text = await res.text();
     if (!res.ok) throw new ObscurifyError(explainStatus(res.status, text), res.status);
@@ -272,12 +288,23 @@ export class ObscurifyClient {
       next_charge_date: string | null;
     };
     const [bal, tier] = await Promise.all([
-      this.request<{ balance: number }>(`${this.root}/get_user_balance`, { auth: true }),
+      this.request<{
+        balance: number;
+        spendable_balance?: number;
+        low_balance?: boolean;
+        low_balance_threshold?: number;
+      }>(`${this.root}/get_user_balance`, { auth: true }),
       this.request<Tier>(`${this.root}/account_tier`, { auth: true }),
     ]);
+    if (bal.low_balance) {
+      this.lowBalanceUsd = bal.spendable_balance ?? bal.balance;
+    }
     const planNames: Record<string, string> = { pay_as_you_go: "Pay As You Go", casual: "Casual", pro: "Pro" };
     return {
       balance_usd: bal.balance,
+      spendable_balance_usd: bal.spendable_balance,
+      low_balance: bal.low_balance,
+      low_balance_threshold_usd: bal.low_balance_threshold,
       plan: planNames[tier.tier] ?? tier.tier,
       included_credit_usd: tier.included_credit,
       included_credit_used_usd: tier.credit_used,
