@@ -3,6 +3,7 @@
 [![npm](https://img.shields.io/npm/v/@obscurify/mcp)](https://www.npmjs.com/package/@obscurify/mcp)
 [![MCP Registry](https://img.shields.io/badge/MCP%20Registry-io.github.Obscurify--ai%2Fobscurify--mcp-blue)](https://registry.modelcontextprotocol.io/v0/servers?search=io.github.Obscurify-ai/obscurify-mcp)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+[![Obscurify-ai/obscurify-mcp MCP server](https://glama.ai/mcp/servers/Obscurify-ai/obscurify-mcp/badges/score.svg)](https://glama.ai/mcp/servers/Obscurify-ai/obscurify-mcp)
 
 Give your AI agent private access to 200+ other models. This [Model Context Protocol](https://modelcontextprotocol.io) server lets Claude Desktop, Claude Code, Cursor, VS Code, Codex, opencode and any other MCP client ask Claude, GPT, Gemini, Llama, DeepSeek, Qwen and more through [Obscurify.ai](https://obscurify.ai/?utm_source=mcp).
 
