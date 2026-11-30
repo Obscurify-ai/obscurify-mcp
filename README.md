@@ -7,7 +7,7 @@
 
 Give your AI agent private access to 200+ other models. This [Model Context Protocol](https://modelcontextprotocol.io) server lets Claude Desktop, Claude Code, Cursor, VS Code, Codex, opencode and any other MCP client ask Claude, GPT, Gemini, Llama, DeepSeek, Qwen and more through [Obscurify.ai](https://obscurify.ai/?utm_source=mcp).
 
-Obscurify.ai is a privacy-focused, OpenAI-compatible AI platform. Text requests only use zero-data-retention routes, prompts and responses aren't stored on its servers, and accounts are a random 16-digit account number with no email, phone or password.
+Obscurify.ai is a privacy-focused, OpenAI-compatible AI platform. Models with the ZDR tag use zero-data-retention routes (published policies), prompts and responses aren't stored on its servers in a form we can read, and accounts are a random 20-character account code with no email, phone or password.
 
 ## Tools
 
@@ -23,8 +23,8 @@ Defaults are cheap and fast: `ask` and `chat` use `deepseek/deepseek-v4-flash`, 
 
 ## Get an API key
 
-1. Create an account at [obscurify.ai](https://obscurify.ai/?utm_source=mcp). You get a random account number: no email, no password.
-2. Add a balance (card, Monero, Bitcoin or Lightning). The API works on every plan with a positive balance. Frontier models need the Casual plan or higher, and uncensored models need Pro ([pricing](https://obscurify.ai/pricing?utm_source=mcp)).
+1. Create an account at [obscurify.ai](https://obscurify.ai/?utm_source=mcp). You get a random 20-character account code: no email, no password.
+2. Add a balance (Monero, Bitcoin, Lightning, ETH, USDC, USDT or card). The API works on every plan with a positive balance; see [pricing](https://obscurify.ai/pricing?utm_source=mcp) for which models each plan or deposit unlocks.
 3. On [obscurify.ai/account](https://obscurify.ai/account?utm_source=mcp), click **Show API Key** and copy the `sk-obs1_...` key.
 
 Calls cost money from your balance at each model's listed price ([model list](https://obscurify.ai/models?utm_source=mcp)). Every reply shows what it cost.
@@ -138,7 +138,7 @@ That writes this to `opencode.json` (add `--global` for your global config):
 
 ### Windsurf, Cline, Zed and other clients
 
-Use the command `npx -y @obscurify/mcp` with the environment variable `OBSCURIFY_API_KEY` in the client's MCP settings.
+Use the command `npx -y @obscurify/mcp` with the environment variable `OBSCURIFY_API_KEY` in the client's MCP settings. In Cline (`cline_mcp_settings.json`), add the same `mcpServers` block shown under Claude Desktop / Cursor above.
 
 ### Docker
 
@@ -192,7 +192,7 @@ Guide for every client (Claude Code, Codex, pi, SDKs): [obscurify.ai/tutorials/p
 
 ## Privacy
 
-The server is a thin client: it sends your prompts to `https://obscurify.ai` with your key and nothing else. No telemetry, no logging to disk, no file access. What Obscurify.ai keeps is described in its [privacy policy](https://obscurify.ai/privacy?utm_source=mcp): prompts and responses are not stored, and identities are scrambled before requests reach model providers. Providers still see the prompt text, so don't send secrets you wouldn't send to the model itself.
+The server is a thin client: it sends your prompts to `https://obscurify.ai` with your key and nothing else. No telemetry, no logging to disk, no file access. What Obscurify.ai keeps is described in its [privacy policy](https://obscurify.ai/privacy?utm_source=mcp): prompts and responses are not stored in a form we can read, and identities are scrambled before requests reach model providers. Providers still see the prompt text, so don't send secrets you wouldn't send to the model itself.
 
 ## Tested
 
