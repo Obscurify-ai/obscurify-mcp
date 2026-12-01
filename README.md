@@ -216,6 +216,12 @@ Releases: bump the version in `package.json` and `server.json`, then push a `vX.
 
 - Website: [obscurify.ai](https://obscurify.ai/?utm_source=mcp)
 - API docs: [obscurify.ai/api-docs](https://obscurify.ai/api-docs?utm_source=mcp)
+- Agent setups: [obscurify.ai/agents](https://obscurify.ai/agents?utm_source=mcp)
+- Unlinkable coding agents: [obscurify.ai/tutorials/unlinkable_coding_agents](https://obscurify.ai/tutorials/unlinkable_coding_agents?utm_source=mcp)
+- Encrypted Mode (Intel TDX TEE): [obscurify.ai/tutorials/tee](https://obscurify.ai/tutorials/tee?utm_source=mcp) and [technical notes](https://obscurify.ai/blog/encrypted-mode-e2ee-ai-chat?utm_source=mcp)
+- Reverse engineering setups: [Ghidra MCP](https://obscurify.ai/tutorials/ghidra-mcp?utm_source=mcp), [IDA Pro MCP](https://obscurify.ai/tutorials/ida-pro-mcp?utm_source=mcp)
+- Obscurify.ai MCP launch notes: [obscurify.ai/blog/obscurify-mcp-server](https://obscurify.ai/blog/obscurify-mcp-server?utm_source=mcp)
+- Guides hub: [obscurify.ai/guides](https://obscurify.ai/guides?utm_source=mcp)
 - Contact: contact@obscurify.ai
 
 ## License
