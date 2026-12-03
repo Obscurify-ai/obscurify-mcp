@@ -50,8 +50,7 @@ function fmtCtx(n: number): string {
 // Calls that spend from the account balance aren't read-only, though they change nothing else.
 const PAID = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true } as const;
 
-export function createServer(config: Config): McpServer {
-  const client = new ObscurifyClient(config);
+export function createServer(config: Config, client = new ObscurifyClient(config)): McpServer {
   const server = new McpServer(
     { name: "obscurify", title: "Obscurify.ai", version: VERSION, websiteUrl: SITE_URL },
     {

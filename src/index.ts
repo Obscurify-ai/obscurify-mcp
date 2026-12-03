@@ -2,7 +2,7 @@
 import { createServer as createHttpServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
-import { configFromEnv, VERSION } from "./api.js";
+import { configFromEnv, ObscurifyClient, VERSION } from "./api.js";
 import { createServer } from "./server.js";
 
 const HELP = `obscurify-mcp ${VERSION}: MCP server for Obscurify.ai
@@ -57,6 +57,7 @@ async function serveHttp(): Promise<void> {
   const port = Number(arg("--port") ?? process.env.PORT ?? 3000);
   const host = arg("--host") ?? process.env.HOST ?? "127.0.0.1";
   const base = configFromEnv();
+  const clients = new Map<string, ObscurifyClient>();
 
   const http = createHttpServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
@@ -69,9 +70,19 @@ async function serveHttp(): Promise<void> {
     // A caller's own key (Authorization: Bearer sk-obs1_...) wins over the server's key.
     const auth = req.headers.authorization?.match(/^Bearer\s+(\S+)$/i)?.[1];
     const config = { ...base, apiKey: auth || base.apiKey };
+    const clientKey = `${config.baseUrl}\n${config.apiKey ?? ""}\n${config.private?.url ?? ""}`;
+    let client = clients.get(clientKey);
+    if (!client) {
+      if (clients.size >= 64) {
+        const oldest = clients.keys().next().value;
+        if (oldest !== undefined) clients.delete(oldest);
+      }
+      client = new ObscurifyClient(config);
+      clients.set(clientKey, client);
+    }
     try {
       const body = await readJson(req);
-      const server = createServer(config);
+      const server = createServer(config, client);
       const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
       res.on("close", () => {
         void transport.close();

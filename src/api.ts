@@ -102,6 +102,7 @@ const CACHE_MS = 10 * 60 * 1000;
 export class ObscurifyClient {
   private modelsCache?: { at: number; models: ModelInfo[] };
   private lowBalanceUsd: number | null = null;
+  private proxyBoot?: Promise<string>;
 
   constructor(readonly config: Config) {}
 
@@ -170,38 +171,46 @@ export class ObscurifyClient {
    * its own; the API key only tops the wallet up and never goes with a chat.
    */
   private async ensureProxy(): Promise<string> {
-    const p = this.config.private!;
-    const up = () =>
-      fetch(`${p.url}/_unlinkable/status`, { signal: AbortSignal.timeout(2000) }).then(
-        (r) => r.ok,
-        () => false,
-      );
-    if (await up()) return p.url;
-    const listen = new URL(p.url).host;
-    const started = await new Promise<string | null>((resolve) => {
-      const child = spawn(p.bin, ["serve", "--listen", listen], {
-        detached: true,
-        stdio: "ignore",
-        env: { ...process.env, UNLINKABLE_SERVER: process.env.UNLINKABLE_SERVER ?? this.root },
-      });
-      child.once("error", (e) => resolve(e.message));
-      child.once("spawn", () => {
-        child.unref();
-        resolve(null);
-      });
-    });
-    if (started) {
-      throw new ObscurifyError(
-        `Private mode needs the unlinkable-inference proxy (${started}). Install it with ` +
-          "`cargo install unlinkable-inference-cli`, or set UNLINKABLE_BIN to its path. " +
-          "Guide: https://obscurify.ai/tutorials/private_sessions",
-      );
-    }
-    for (let i = 0; i < 40; i++) {
-      await new Promise((r) => setTimeout(r, 250));
+    if (this.proxyBoot) return this.proxyBoot;
+    const boot = (async () => {
+      const p = this.config.private!;
+      const up = () =>
+        fetch(`${p.url}/_unlinkable/status`, { signal: AbortSignal.timeout(2000) }).then(
+          (r) => r.ok,
+          () => false,
+        );
       if (await up()) return p.url;
-    }
-    throw new ObscurifyError(`The unlinkable-inference proxy did not start on ${p.url}.`);
+      const listen = new URL(p.url).host;
+      const started = await new Promise<string | null>((resolve) => {
+        const child = spawn(p.bin, ["serve", "--listen", listen], {
+          detached: true,
+          stdio: "ignore",
+          env: { ...process.env, UNLINKABLE_SERVER: process.env.UNLINKABLE_SERVER ?? this.root },
+        });
+        child.once("error", (e) => resolve(e.message));
+        child.once("spawn", () => {
+          child.unref();
+          resolve(null);
+        });
+      });
+      if (started) {
+        throw new ObscurifyError(
+          `Private mode needs the unlinkable-inference proxy (${started}). Install it with ` +
+            "`cargo install unlinkable-inference-cli`, or set UNLINKABLE_BIN to its path. " +
+            "Guide: https://obscurify.ai/tutorials/private_sessions",
+        );
+      }
+      const delays = [15, 25, 50, 100, 200];
+      for (let i = 0; i < 42; i++) {
+        await new Promise((r) => setTimeout(r, delays[i] ?? 250));
+        if (await up()) return p.url;
+      }
+      throw new ObscurifyError(`The unlinkable-inference proxy did not start on ${p.url}.`);
+    })();
+    this.proxyBoot = boot.finally(() => {
+      if (this.proxyBoot === boot) this.proxyBoot = undefined;
+    });
+    return this.proxyBoot;
   }
 
   async complete(opts: {
