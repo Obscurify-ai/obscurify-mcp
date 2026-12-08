@@ -1,11 +1,26 @@
 // Thin client for the Obscurify.ai API (https://obscurify.ai/api-docs).
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
+import { explainStatus, ObscurifyError, SITE_URL } from "./errors.js";
+import { fundBuy, fundCollect, fundRedeem, fundStatus, getWalletPath, type FundMethod } from "./fund.js";
+import { createPrivacyScreen, type PrivacyScreen } from "./privacy-screen.js";
+import {
+  DEFAULT_SEALED_TOOLS_BOOT,
+  DEFAULT_SEALED_TOOLS_COMPOSE,
+  DEFAULT_SEALED_TOOLS_URL,
+  SealedToolsClient,
+  type SealedToolsConfig,
+  type SealedToolsStats,
+} from "./sealed-tools.js";
+import { isEncryptedModelName, normalizeEncryptedModel, TeeClient, type TeeStats } from "./tee.js";
+import { DEFAULT_TOR_PROXY, ONION_ORIGIN, TOR_PROXY_PORT, torCheck, torListening } from "./tor.js";
 
+export { ObscurifyError, SITE_URL } from "./errors.js";
 export const VERSION: string = createRequire(import.meta.url)("../package.json").version;
-export const SITE_URL = "https://obscurify.ai/?utm_source=mcp";
 
 export interface Config {
+  transport: "stdio" | "http";
   apiKey?: string;
   /** OpenAI-compatible base URL, e.g. https://obscurify.ai/v1 */
   baseUrl: string;
@@ -14,19 +29,51 @@ export interface Config {
   timeoutMs: number;
   /** Private sessions: model calls go through the local unlinkable-inference proxy. */
   private?: { url: string; bin: string };
+  privacyScreen: boolean;
+  tor?: { proxy: string; proxyPort: number };
+  sealedTools?: SealedToolsConfig;
+  allowHttpFund: boolean;
 }
 
 const truthy = (v: string | undefined) => /^(1|true|yes|on)$/i.test(v?.trim() ?? "");
+const falsy = (v: string | undefined) => /^(0|false|no|off)$/i.test(v?.trim() ?? "");
 
-export function configFromEnv(env: NodeJS.ProcessEnv = process.env): Config {
+export function configFromEnv(
+  env: NodeJS.ProcessEnv = process.env,
+  opts: { transport?: "stdio" | "http"; tor?: boolean } = {},
+): Config {
+  const transport = opts.transport ?? (env.MCP_TRANSPORT === "http" ? "http" : "stdio");
   const list = (s: string | undefined) =>
     (s ?? "")
       .split(",")
       .map((x) => x.trim())
       .filter(Boolean);
+  const baseUrl = (env.OBSCURIFY_BASE_URL?.trim() || "https://obscurify.ai/v1").replace(/\/+$/, "");
+  const origin = new URL(baseUrl).origin;
+
+  const screenEnv = env.OBSCURIFY_PRIVACY_SCREEN;
+  const privacyScreen = screenEnv !== undefined ? !falsy(screenEnv) && truthy(screenEnv) : transport === "stdio";
+
+  const torEnabled = opts.tor ?? truthy(env.OBSCURIFY_TOR);
+  const torProxy = env.OBSCURIFY_TOR_PROXY?.trim() || DEFAULT_TOR_PROXY;
+  const torPort = Number(env.OBSCURIFY_TOR_PROXY_PORT || TOR_PROXY_PORT);
+
+  const sealedUrlEnv = env.OBSCURIFY_SEALED_TOOLS_URL;
+  const useDefaultSealed = sealedUrlEnv === undefined && origin === "https://obscurify.ai";
+  const sealedUrl = (useDefaultSealed ? DEFAULT_SEALED_TOOLS_URL : sealedUrlEnv)?.trim().replace(/\/+$/, "");
+  const sealedTools: SealedToolsConfig | undefined = sealedUrl
+    ? {
+        url: sealedUrl,
+        compose: env.OBSCURIFY_SEALED_TOOLS_COMPOSE?.trim() ?? (useDefaultSealed ? DEFAULT_SEALED_TOOLS_COMPOSE : undefined),
+        boot: env.OBSCURIFY_SEALED_TOOLS_BOOT?.trim() ?? (useDefaultSealed ? DEFAULT_SEALED_TOOLS_BOOT : undefined),
+        session: env.OBSCURIFY_SEALED_SESSION?.trim() || undefined,
+      }
+    : undefined;
+
   return {
+    transport,
     apiKey: env.OBSCURIFY_API_KEY?.trim() || undefined,
-    baseUrl: (env.OBSCURIFY_BASE_URL?.trim() || "https://obscurify.ai/v1").replace(/\/+$/, ""),
+    baseUrl,
     defaultModel: env.OBSCURIFY_DEFAULT_MODEL?.trim() || "deepseek/deepseek-v4-flash",
     secondOpinionModels: list(env.OBSCURIFY_SECOND_OPINION_MODELS).length
       ? list(env.OBSCURIFY_SECOND_OPINION_MODELS)
@@ -38,16 +85,11 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): Config {
           bin: env.UNLINKABLE_BIN?.trim() || "unlinkable-inference",
         }
       : undefined,
+    privacyScreen,
+    tor: torEnabled ? { proxy: torProxy, proxyPort: torPort } : undefined,
+    sealedTools,
+    allowHttpFund: truthy(env.OBSCURIFY_ALLOW_HTTP_FUND),
   };
-}
-
-export class ObscurifyError extends Error {
-  constructor(
-    message: string,
-    readonly status?: number,
-  ) {
-    super(message);
-  }
 }
 
 export type Role = "system" | "user" | "assistant";
@@ -64,6 +106,12 @@ export interface Completion {
   promptTokens?: number;
   completionTokens?: number;
   cost?: number;
+  tee?: {
+    verified: boolean;
+    receiptVerified: boolean;
+    receiptId: string;
+    tcb?: string;
+  };
 }
 
 export interface ModelInfo {
@@ -73,6 +121,8 @@ export interface ModelInfo {
   input_per_million: number;
   output_per_million: number;
   tools: boolean;
+  e2ee: boolean;
+  zdr: boolean;
   plan: "any" | "casual" | "pro";
 }
 
@@ -91,6 +141,25 @@ export interface AccountInfo {
   next_charge_date: string | null;
 }
 
+export interface PrivacyStatusInfo {
+  route: "direct" | "unlinkable";
+  proxy_url?: string;
+  privacy_screen: {
+    enabled: boolean;
+    mode: "full" | "tokens-only" | "off";
+    hidden: { secrets: number; paths: number; identity: number; remotes: number };
+  };
+  tor: {
+    enabled: boolean;
+    proxy?: string;
+    listening?: boolean;
+    check?: { isTor: boolean; ip?: string; error?: string };
+  };
+  tee: TeeStats;
+  sealed_tools: SealedToolsStats | { enabled: false };
+  proxy_wallet?: unknown;
+}
+
 /** `**opus-5**` style patterns from /frontier_models and /uncensored_models. */
 function globToRegex(glob: string): RegExp {
   const escaped = glob.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*+/g, ".*");
@@ -100,19 +169,35 @@ function globToRegex(glob: string): RegExp {
 const CACHE_MS = 10 * 60 * 1000;
 
 export class ObscurifyClient {
+  readonly privacyScreen?: PrivacyScreen;
+  readonly tee = new TeeClient();
+  readonly sealedTools?: SealedToolsClient;
+
   private modelsCache?: { at: number; models: ModelInfo[] };
   private lowBalanceUsd: number | null = null;
   private proxyBoot?: Promise<string>;
 
-  constructor(readonly config: Config) {}
+  constructor(readonly config: Config) {
+    if (config.privacyScreen) {
+      this.privacyScreen = createPrivacyScreen(config.transport === "http" ? "tokens-only" : "full");
+    }
+    if (config.sealedTools) {
+      this.sealedTools = new SealedToolsClient(
+        config.sealedTools,
+        () => this.root,
+        () => this.resolveSealedSession(),
+        this.privacyScreen,
+      );
+    }
+  }
 
   lowBalanceNotice(): string | null {
     if (this.lowBalanceUsd === null) return null;
-    return `Low balance ($${this.lowBalanceUsd.toFixed(2)} left). Add funds at ${SITE_URL} or with \`npx -y @obscurify/cli vouchers buy\`.`;
+    return `Low balance ($${this.lowBalanceUsd.toFixed(2)} left). Add funds at ${SITE_URL} or with the \`fund\` tool.`;
   }
 
   /** Site root, for the non-/v1 account endpoints. */
-  private get root(): string {
+  get root(): string {
     return this.config.baseUrl.replace(/\/v1$/, "");
   }
 
@@ -120,13 +205,23 @@ export class ObscurifyClient {
     if (!this.config.apiKey) {
       throw new ObscurifyError(
         "No API key. Set OBSCURIFY_API_KEY to an Obscurify.ai API key (sk-obs1_...). " +
-          `Create an account at ${SITE_URL} (a random account number, no email), add a balance, then click Show API Key on https://obscurify.ai/account.`,
+          `Create an account at ${SITE_URL} (a random account code, no email), add a balance, then click Show API Key on https://obscurify.ai/account.`,
       );
     }
     return this.config.apiKey;
   }
 
+  private async ensureTorReady(): Promise<void> {
+    if (!this.config.tor) return;
+    if (!(await torListening(this.config.tor.proxy))) {
+      throw new ObscurifyError(
+        `Tor mode is enabled (--tor / OBSCURIFY_TOR=1) but no Tor SOCKS proxy is listening on ${this.config.tor.proxy}; refusing to send over clearnet.`,
+      );
+    }
+  }
+
   private async request<T>(url: string, init: RequestInit & { auth?: boolean; timeoutMs?: number } = {}): Promise<T> {
+    await this.ensureTorReady();
     const timeoutMs = init.timeoutMs ?? this.config.timeoutMs;
     const headers: Record<string, string> = {
       "User-Agent": `obscurify-mcp/${VERSION}`,
@@ -164,29 +259,73 @@ export class ObscurifyClient {
     }
   }
 
+  private proxyAddress(): { url: string; bin: string; wantServer: string; tor: boolean } {
+    const bin = this.config.private?.bin || process.env.UNLINKABLE_BIN?.trim() || "unlinkable-inference";
+    if (this.config.tor) {
+      return {
+        url: `http://127.0.0.1:${this.config.tor.proxyPort}`,
+        bin,
+        wantServer: ONION_ORIGIN,
+        tor: true,
+      };
+    }
+    return {
+      url: (this.config.private?.url || process.env.OBSCURIFY_PRIVATE_URL?.trim() || "http://127.0.0.1:8899").replace(/\/+$/, ""),
+      bin,
+      wantServer: this.root,
+      tor: false,
+    };
+  }
+
   /**
-   * Private mode: make sure the unlinkable-inference proxy runs (start it if
-   * not; it keeps running after this process so open sessions close when
-   * idle). The proxy pays each chat from a voucher wallet through a session of
-   * its own; the API key only tops the wallet up and never goes with a chat.
+   * Private mode / sealed tools: make sure the unlinkable-inference proxy runs (start it if
+   * not; it keeps running after this process so open sessions close when idle).
    */
-  private async ensureProxy(): Promise<string> {
+  async ensureProxy(): Promise<string> {
     if (this.proxyBoot) return this.proxyBoot;
     const boot = (async () => {
-      const p = this.config.private!;
-      const up = () =>
-        fetch(`${p.url}/_unlinkable/status`, { signal: AbortSignal.timeout(2000) }).then(
-          (r) => r.ok,
-          () => false,
+      await this.ensureTorReady();
+      const target = this.proxyAddress();
+      const statusOf = (url: string) =>
+        fetch(`${url}/_unlinkable/status`, { signal: AbortSignal.timeout(2000) }).then(
+          async (r) => (r.ok ? ((await r.json()) as { server?: string; keyset?: string }) : undefined),
+          () => undefined,
         );
-      if (await up()) return p.url;
-      const listen = new URL(p.url).host;
+
+      const running = await statusOf(target.url);
+      if (running) {
+        if (running.server?.replace(/\/+$/, "") !== target.wantServer) {
+          throw new ObscurifyError(
+            `Proxy on ${target.url} points at ${running.server ?? "unknown"} instead of ${target.wantServer}; refusing to route.`,
+          );
+        }
+        return target.url;
+      }
+
+      const listen = new URL(target.url).host;
+      const args = ["serve", "--listen", listen, "--server", target.wantServer];
+      const env: NodeJS.ProcessEnv = {
+        ...process.env,
+        UNLINKABLE_SERVER: target.wantServer,
+        ...(this.config.apiKey ? { OBSCURIFY_API_KEY: this.config.apiKey } : {}),
+      };
+
+      if (target.tor && this.config.tor) {
+        const socks = this.config.tor.proxy.replace(/^socks5:/i, "socks5h:");
+        Object.assign(env, { ALL_PROXY: socks, HTTPS_PROXY: socks, HTTP_PROXY: socks, NO_PROXY: "" });
+        const baseWallet = process.env.UNLINKABLE_WALLET?.trim() || getWalletPath(this.root);
+        args.push("--wallet", join(dirname(baseWallet), "tor-wallet.json"));
+        const directUrl = (this.config.private?.url || process.env.OBSCURIFY_PRIVATE_URL?.trim() || "http://127.0.0.1:8899").replace(/\/+$/, "");
+        const known = await statusOf(directUrl);
+        if (known?.keyset && /^ks1-[0-9a-f]+$/.test(known.keyset)) {
+          args.push("--pin", known.keyset);
+        }
+      } else if (process.env.UNLINKABLE_WALLET?.trim()) {
+        args.push("--wallet", process.env.UNLINKABLE_WALLET.trim());
+      }
+
       const started = await new Promise<string | null>((resolve) => {
-        const child = spawn(p.bin, ["serve", "--listen", listen], {
-          detached: true,
-          stdio: "ignore",
-          env: { ...process.env, UNLINKABLE_SERVER: process.env.UNLINKABLE_SERVER ?? this.root },
-        });
+        const child = spawn(target.bin, args, { detached: true, stdio: "ignore", env });
         child.once("error", (e) => resolve(e.message));
         child.once("spawn", () => {
           child.unref();
@@ -195,17 +334,27 @@ export class ObscurifyClient {
       });
       if (started) {
         throw new ObscurifyError(
-          `Private mode needs the unlinkable-inference proxy (${started}). Install it with ` +
-            "`cargo install unlinkable-inference-cli`, or set UNLINKABLE_BIN to its path. " +
+          `Private sessions and sealed tools need the unlinkable-inference proxy (${started}). Install it with ` +
+            "`cargo install unlinkable-inference-cli`, set UNLINKABLE_BIN, or set OBSCURIFY_SEALED_SESSION. " +
             "Guide: https://obscurify.ai/tutorials/private_sessions",
         );
       }
       const delays = [15, 25, 50, 100, 200];
       for (let i = 0; i < 42; i++) {
         await new Promise((r) => setTimeout(r, delays[i] ?? 250));
-        if (await up()) return p.url;
+        const st = await statusOf(target.url);
+        if (st) {
+          if (st.server?.replace(/\/+$/, "") !== target.wantServer) {
+            throw new ObscurifyError(`Proxy on ${target.url} points at ${st.server ?? "unknown"} instead of ${target.wantServer}.`);
+          }
+          return target.url;
+        }
       }
-      throw new ObscurifyError(`The unlinkable-inference proxy did not start on ${p.url}.`);
+      throw new ObscurifyError(
+        target.tor
+          ? `The Tor unlinkable-inference proxy did not start on ${target.url} (note: unlinkable-inference needs SOCKS support for Tor).`
+          : `The unlinkable-inference proxy did not start on ${target.url}.`,
+      );
     })();
     this.proxyBoot = boot.finally(() => {
       if (this.proxyBoot === boot) this.proxyBoot = undefined;
@@ -213,17 +362,95 @@ export class ObscurifyClient {
     return this.proxyBoot;
   }
 
+  private async getProxySessionKey(): Promise<string> {
+    const proxyUrl = await this.ensureProxy();
+    const r = await fetch(`${proxyUrl}/_unlinkable/key`, { signal: AbortSignal.timeout(60_000) }).catch((e) => {
+      throw new ObscurifyError(`Could not read private session key from ${proxyUrl}/_unlinkable/key: ${(e as Error).message}`);
+    });
+    const text = (await r.text()).trim();
+    if (!r.ok || !text.startsWith("sk-unl")) {
+      throw new ObscurifyError(
+        `Private session key unavailable from ${proxyUrl}/_unlinkable/key (HTTP ${r.status}): ${text.slice(0, 200)}`,
+        r.status,
+      );
+    }
+    return text;
+  }
+
+  private async resolveSealedSession(): Promise<string> {
+    if (this.config.sealedTools?.session) return this.config.sealedTools.session;
+    if (this.config.apiKey?.startsWith("sk-unl") || this.config.apiKey?.startsWith("tkt2_")) {
+      return this.config.apiKey;
+    }
+    return this.getProxySessionKey();
+  }
+
+  private redactMessages(messages: Message[]): Message[] {
+    if (!this.privacyScreen) return messages;
+    try {
+      return messages.map((m) => ({ role: m.role, content: this.privacyScreen!.redact(m.content) }));
+    } catch (e) {
+      throw new ObscurifyError(`Privacy screen failed; refusing to send request (${(e as Error).message}).`);
+    }
+  }
+
+  private revealCompletion(c: Completion): Completion {
+    if (!this.privacyScreen) return c;
+    return {
+      ...c,
+      content: this.privacyScreen.reveal(c.content),
+      reasoning: c.reasoning ? this.privacyScreen.reveal(c.reasoning) : undefined,
+    };
+  }
+
   async complete(opts: {
     model?: string;
     messages: Message[];
+    encrypted?: boolean;
     reasoningEffort?: string;
     maxTokens?: number;
     temperature?: number;
     timeoutMs?: number;
   }): Promise<Completion> {
+    await this.ensureTorReady();
+    const messages = this.redactMessages(opts.messages);
+    const rawModel = (opts.model || this.config.defaultModel).trim();
+    const normalizedTeeModel = normalizeEncryptedModel(rawModel);
+    const explicitEncrypted = Boolean(opts.encrypted) || rawModel.endsWith(":encrypted");
+
+    let catalogModel: ModelInfo | undefined;
+    if (explicitEncrypted || isEncryptedModelName(rawModel)) {
+      const list = await this.models().catch(() => undefined);
+      if (list) {
+        catalogModel = list.find((m) => m.id === rawModel || m.id === normalizedTeeModel);
+        if (explicitEncrypted && (!catalogModel || !catalogModel.e2ee)) {
+          throw new ObscurifyError(
+            `Model "${rawModel}" does not support encrypted TEE mode (use list_models with e2ee_only=true to pick a TEE model).`,
+          );
+        }
+      }
+    }
+
+    const useEncrypted = explicitEncrypted || isEncryptedModelName(rawModel) || Boolean(catalogModel?.e2ee);
+    if (useEncrypted) {
+      const token = this.config.private ? await this.getProxySessionKey() : this.requireKey();
+      const res = await this.tee.complete({
+        origin: this.root,
+        token,
+        model: normalizedTeeModel,
+        messages,
+        maxTokens: opts.maxTokens ?? 4096,
+        reasoningEffort: opts.reasoningEffort,
+        temperature: opts.temperature,
+        timeoutMs: opts.timeoutMs ?? this.config.timeoutMs,
+        userAgent: `obscurify-mcp/${VERSION}`,
+      });
+      return this.revealCompletion(res);
+    }
+
     const body: Record<string, unknown> = {
-      model: opts.model || this.config.defaultModel,
-      messages: opts.messages,
+      model: rawModel,
+      messages,
     };
     if (opts.maxTokens) body.max_tokens = opts.maxTokens;
     if (opts.temperature !== undefined) body.temperature = opts.temperature;
@@ -241,7 +468,7 @@ export class ObscurifyClient {
       timeoutMs: opts.timeoutMs,
     });
     const choice = data.choices?.[0];
-    return {
+    return this.revealCompletion({
       model: data.model || String(body.model),
       content: choice?.message?.content ?? "",
       reasoning: choice?.message?.reasoning || choice?.message?.reasoning_content || undefined,
@@ -249,7 +476,7 @@ export class ObscurifyClient {
       promptTokens: data.usage?.prompt_tokens,
       completionTokens: data.usage?.completion_tokens,
       cost: data.usage?.cost,
-    };
+    });
   }
 
   async models(): Promise<ModelInfo[]> {
@@ -260,6 +487,8 @@ export class ObscurifyClient {
       context_length?: number;
       decisions?: boolean;
       tools?: boolean;
+      e2ee?: boolean;
+      categories?: string[];
       pricing?: { prompt?: number | string; completion?: number | string };
     };
     const [list, frontier, uncensored] = await Promise.all([
@@ -279,6 +508,8 @@ export class ObscurifyClient {
         input_per_million: perM(m.pricing?.prompt),
         output_per_million: perM(m.pricing?.completion),
         tools: Boolean(m.tools),
+        e2ee: Boolean(m.e2ee),
+        zdr: (m.categories ?? []).includes("Zero retention"),
         plan: uncensoredRe.some((r) => r.test(m.id)) ? "pro" : frontierRe.some((r) => r.test(m.id)) ? "casual" : "any",
       }));
     this.modelsCache = { at: Date.now(), models };
@@ -308,7 +539,7 @@ export class ObscurifyClient {
     if (bal.low_balance) {
       this.lowBalanceUsd = bal.spendable_balance ?? bal.balance;
     }
-    const planNames: Record<string, string> = { pay_as_you_go: "Pay As You Go", casual: "Casual", pro: "Pro" };
+    const planNames: Record<string, string> = { pay_as_you_go: "Pay As You Go", casual: "Basic", pro: "Pro" };
     return {
       balance_usd: bal.balance,
       spendable_balance_usd: bal.spendable_balance,
@@ -324,33 +555,70 @@ export class ObscurifyClient {
       next_charge_date: tier.next_charge_date,
     };
   }
-}
 
-function explainStatus(status: number, body: string): string {
-  let detail = body.trim();
-  try {
-    const j = JSON.parse(body);
-    detail = j?.error?.message ?? j?.error ?? j?.message ?? detail;
-    if (typeof detail !== "string") detail = JSON.stringify(detail);
-  } catch {
-    /* plain text */
-  }
-  detail = detail.slice(0, 500);
-  switch (status) {
-    case 401:
-      return `Obscurify.ai rejected the API key (401). Check OBSCURIFY_API_KEY; keys look like sk-obs1_... ${detail}`;
-    case 402:
-      return `No balance to spend (402). Add credit to the account at ${SITE_URL} ${detail}`;
-    case 403:
-      return (
-        `This model isn't on the account's plan (403): frontier models need Casual or Pro, uncensored models need Pro. ` +
-        `Pick another model (list_models shows the plan each one needs) or see https://obscurify.ai/pricing. ${detail}`
+  async fund(opts: {
+    action: "buy" | "status" | "collect" | "redeem";
+    amount?: number;
+    method?: FundMethod;
+    orderId?: string;
+    now?: boolean;
+  }): Promise<{ text: string; data: unknown }> {
+    if (this.config.transport === "http" && !this.config.allowHttpFund) {
+      throw new ObscurifyError(
+        "The `fund` tool touches the host's local voucher wallet and is disabled in HTTP mode by default (set OBSCURIFY_ALLOW_HTTP_FUND=1 to allow).",
       );
-    case 404:
-      return `Not found (404). If this was a model ID, check it with list_models. ${detail}`;
-    case 429:
-      return `Rate or usage limit reached (429). ${detail}`;
-    default:
-      return `Obscurify.ai returned HTTP ${status}. ${detail}`;
+    }
+    await this.ensureTorReady();
+    switch (opts.action) {
+      case "buy": {
+        if (!opts.method) {
+          throw new ObscurifyError("`fund` action `buy` requires `method` (xmr, btc, lightning, usdc, usdt, eth).");
+        }
+        const res = await fundBuy({ origin: this.root, amount: opts.amount, method: opts.method });
+        return { text: res.text, data: { order: res.order, wallet: res.wallet } };
+      }
+      case "status": {
+        const res = fundStatus(this.root);
+        return { text: res.text, data: res.summary };
+      }
+      case "collect": {
+        const res = await fundCollect({ origin: this.root, orderId: opts.orderId });
+        return { text: res.text, data: { result: res.result, summary: res.summary } };
+      }
+      case "redeem": {
+        const apiKey = this.requireKey();
+        const res = await fundRedeem({ origin: this.root, apiKey, now: opts.now });
+        return { text: res.text, data: res.result };
+      }
+    }
+  }
+
+  async privacyStatus(checkTor = false): Promise<PrivacyStatusInfo> {
+    const proxyTarget = this.proxyAddress();
+    const proxyRunning = await fetch(`${proxyTarget.url}/_unlinkable/status`, { signal: AbortSignal.timeout(1500) }).then(
+      async (r) => (r.ok ? ((await r.json()) as { wallet?: unknown }) : undefined),
+      () => undefined,
+    );
+    const listening = this.config.tor ? await torListening(this.config.tor.proxy) : undefined;
+    const check = this.config.tor && checkTor && listening ? await torCheck() : undefined;
+
+    return {
+      route: this.config.private ? "unlinkable" : "direct",
+      proxy_url: this.config.private || proxyRunning ? proxyTarget.url : undefined,
+      privacy_screen: {
+        enabled: Boolean(this.privacyScreen),
+        mode: this.privacyScreen ? this.privacyScreen.mode : "off",
+        hidden: this.privacyScreen ? this.privacyScreen.summary() : { secrets: 0, paths: 0, identity: 0, remotes: 0 },
+      },
+      tor: {
+        enabled: Boolean(this.config.tor),
+        proxy: this.config.tor?.proxy,
+        listening,
+        check,
+      },
+      tee: { ...this.tee.stats },
+      sealed_tools: this.sealedTools ? { ...this.sealedTools.stats } : { enabled: false },
+      ...(proxyRunning?.wallet ? { proxy_wallet: proxyRunning.wallet } : {}),
+    };
   }
 }

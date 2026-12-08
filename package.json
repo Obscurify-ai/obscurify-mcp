@@ -1,10 +1,10 @@
 {
   "name": "@obscurify/mcp",
-  "version": "0.3.0",
-  "description": "MCP server for Obscurify.ai: ask 200+ models (Claude, GPT, Gemini, Llama, DeepSeek, Qwen) privately from any MCP client, get second opinions and list models and prices",
+  "version": "0.4.0",
+  "description": "MCP server for Obscurify.ai: encrypted TEE inference, sealed confidential-VM web/marketplace tools, privacy screen, Tor routing, unlinkable sessions, and blind-voucher funding across 200+ models",
   "mcpName": "io.github.Obscurify-ai/obscurify-mcp",
   "type": "module",
-  "license": "MIT",
+  "license": "GPL-3.0-or-later",
   "author": {
     "name": "Obscurify.ai",
     "email": "contact@obscurify.ai",
@@ -31,7 +31,13 @@
     "claude",
     "gpt",
     "gemini",
-    "deepseek"
+    "deepseek",
+    "tee",
+    "tdx",
+    "e2ee",
+    "tor",
+    "sealed-tools",
+    "blind-vouchers"
   ],
   "bin": {
     "obscurify-mcp": "dist/index.js"
@@ -39,11 +45,12 @@
   "main": "dist/index.js",
   "files": [
     "dist",
+    "vendor",
     "README.md",
     "LICENSE"
   ],
   "engines": {
-    "node": ">=20"
+    "node": ">=20.18.1"
   },
   "scripts": {
     "build": "tsc && chmod +x dist/index.js",
@@ -52,6 +59,8 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
+    "@obscurify/cli": "^0.3.0",
+    "undici": "^7.30.5",
     "zod": "^4.0.0"
   },
   "devDependencies": {

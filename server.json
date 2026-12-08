@@ -2,27 +2,27 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.Obscurify-ai/obscurify-mcp",
   "title": "Obscurify.ai",
-  "description": "Ask 200+ AI models privately from your agent: one-shot, chat, second opinions, prices.",
+  "description": "Private access to 200+ AI models with Intel TDX E2EE, sealed confidential-VM tools, privacy screen, Tor .onion, and blind vouchers.",
   "websiteUrl": "https://obscurify.ai/?utm_source=mcp",
   "repository": {
     "url": "https://github.com/Obscurify-ai/obscurify-mcp",
     "source": "github"
   },
-  "version": "0.3.0",
+  "version": "0.4.0",
   "packages": [
     {
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "@obscurify/mcp",
-      "version": "0.3.0",
+      "version": "0.4.0",
       "transport": {
         "type": "stdio"
       },
       "environmentVariables": [
         {
           "name": "OBSCURIFY_API_KEY",
-          "description": "Obscurify.ai API key (sk-obs1_...) from obscurify.ai/account",
-          "isRequired": true,
+          "description": "Obscurify.ai API key (sk-obs1_...) from obscurify.ai/account (optional when using only keyless tools or private sessions)",
+          "isRequired": false,
           "isSecret": true,
           "format": "string"
         },
@@ -36,6 +36,37 @@
           "name": "OBSCURIFY_SECOND_OPINION_MODELS",
           "description": "Comma-separated default models for second_opinion",
           "isRequired": false,
+          "format": "string"
+        },
+        {
+          "name": "OBSCURIFY_PRIVATE",
+          "description": "Set to 1 to route model calls through the local unlinkable-inference proxy (blind-voucher sessions)",
+          "isRequired": false,
+          "format": "string"
+        },
+        {
+          "name": "OBSCURIFY_PRIVACY_SCREEN",
+          "description": "Toggle fail-closed local path, identity, and secret redaction (1 or 0; default 1 in stdio, 0 in --http)",
+          "isRequired": false,
+          "format": "string"
+        },
+        {
+          "name": "OBSCURIFY_TOR",
+          "description": "Set to 1 to route non-loopback requests over Tor SOCKS5 to Obscurify.ai's .onion service",
+          "isRequired": false,
+          "format": "string"
+        },
+        {
+          "name": "OBSCURIFY_TOR_PROXY",
+          "description": "Tor SOCKS5 proxy URL (default socks5://127.0.0.1:9050)",
+          "isRequired": false,
+          "format": "string"
+        },
+        {
+          "name": "OBSCURIFY_SEALED_SESSION",
+          "description": "Optional session key (sk-unl...) or Ed25519 tool lease (tkt2_...) for sealed confidential-VM tools",
+          "isRequired": false,
+          "isSecret": true,
           "format": "string"
         }
       ]

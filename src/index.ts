@@ -4,6 +4,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { configFromEnv, ObscurifyClient, VERSION } from "./api.js";
 import { createServer } from "./server.js";
+import { installTorFetch } from "./tor.js";
 
 const HELP = `obscurify-mcp ${VERSION}: MCP server for Obscurify.ai
 
@@ -15,21 +16,31 @@ Options:
   --http                 serve Streamable HTTP instead of stdio
   --port <n>             HTTP port (default $PORT or 3000)
   --host <addr>          HTTP bind address (default $HOST or 127.0.0.1)
+  --tor                  route all non-loopback requests through Tor SOCKS5 (.onion)
 
 Environment:
-  OBSCURIFY_API_KEY                API key (sk-obs1_...). In HTTP mode a client may
-                                   send its own key as "Authorization: Bearer <key>".
-  OBSCURIFY_DEFAULT_MODEL          default model for ask/chat (deepseek/deepseek-v4-flash)
-  OBSCURIFY_SECOND_OPINION_MODELS  comma-separated default models for second_opinion
-  OBSCURIFY_BASE_URL               API base URL (https://obscurify.ai/v1)
-  OBSCURIFY_TIMEOUT_MS             per-request timeout (180000)
-  OBSCURIFY_PRIVATE=1              private sessions: model calls go through the local
-                                   unlinkable-inference proxy (started if needed), so
-                                   Obscurify can't tell which account a chat came from
-                                   or which chats belong together. Needs
-                                   \`cargo install unlinkable-inference-cli\`.
-  OBSCURIFY_PRIVATE_URL            proxy address (http://127.0.0.1:8899)
-  UNLINKABLE_BIN                   proxy binary (unlinkable-inference on PATH)
+  OBSCURIFY_API_KEY                 API key (sk-obs1_...). In HTTP mode a client may
+                                    send its own key as "Authorization: Bearer <key>".
+  OBSCURIFY_DEFAULT_MODEL           default model for ask/chat (deepseek/deepseek-v4-flash)
+  OBSCURIFY_SECOND_OPINION_MODELS   comma-separated default models for second_opinion
+  OBSCURIFY_BASE_URL                API base URL (https://obscurify.ai/v1)
+  OBSCURIFY_TIMEOUT_MS              per-request timeout (180000)
+  OBSCURIFY_PRIVATE=1               private sessions via local unlinkable-inference proxy
+  OBSCURIFY_PRIVATE_URL             proxy address (http://127.0.0.1:8899)
+  UNLINKABLE_BIN                    proxy binary (unlinkable-inference on PATH)
+  OBSCURIFY_PRIVACY_SCREEN          1/0 to toggle path, identity and secret redaction
+                                    (default on in stdio, off in --http; tokens-only when on in HTTP)
+  OBSCURIFY_TOR=1                   route traffic via Tor SOCKS5 and obscurify.ai's .onion
+  OBSCURIFY_TOR_PROXY               Tor SOCKS5 proxy URL (socks5://127.0.0.1:9050)
+  OBSCURIFY_TOR_PROXY_PORT          Tor unlinkable proxy port (18898)
+  OBSCURIFY_TEE_BASE_RPC            override Base RPC URL for TEE release verification
+  OBSCURIFY_TEE_ALLOW_UNCHECKED_RELEASE=1  allow TEE attestation if release RPC is unreachable
+  OBSCURIFY_SEALED_TOOLS_URL        sealed confidential-VM URL (default pinned on obscurify.ai; "" disables)
+  OBSCURIFY_SEALED_TOOLS_COMPOSE    override pinned sealed-VM compose hash
+  OBSCURIFY_SEALED_TOOLS_BOOT       override pinned sealed-VM guest OS boot digest
+  OBSCURIFY_SEALED_SESSION          session token (sk-unl...) or Ed25519 lease (tkt2_...) for sealed tools
+  OBSCURIFY_WALLET                  override blind-voucher wallet JSON path
+  OBSCURIFY_ALLOW_HTTP_FUND=1       allow the \`fund\` tool in --http mode
 `;
 
 function arg(name: string): string | undefined {
@@ -53,10 +64,11 @@ function sendJson(res: ServerResponse, status: number, body: unknown): void {
   res.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(body));
 }
 
-async function serveHttp(): Promise<void> {
+async function serveHttp(torFlag?: boolean): Promise<void> {
   const port = Number(arg("--port") ?? process.env.PORT ?? 3000);
   const host = arg("--host") ?? process.env.HOST ?? "127.0.0.1";
-  const base = configFromEnv();
+  const base = configFromEnv(process.env, { transport: "http", tor: torFlag });
+  if (base.tor) installTorFetch(base.tor.proxy);
   const clients = new Map<string, ObscurifyClient>();
 
   const http = createHttpServer(async (req, res) => {
@@ -64,13 +76,11 @@ async function serveHttp(): Promise<void> {
     if (url.pathname === "/health") return sendJson(res, 200, { ok: true, version: VERSION });
     if (url.pathname !== "/mcp") return sendJson(res, 404, { error: "Not found. The MCP endpoint is /mcp." });
     if (req.method !== "POST") {
-      // Stateless server: no SSE stream to resume and no session to delete.
       return sendJson(res, 405, { jsonrpc: "2.0", error: { code: -32000, message: "Method not allowed." }, id: null });
     }
-    // A caller's own key (Authorization: Bearer sk-obs1_...) wins over the server's key.
     const auth = req.headers.authorization?.match(/^Bearer\s+(\S+)$/i)?.[1];
     const config = { ...base, apiKey: auth || base.apiKey };
-    const clientKey = `${config.baseUrl}\n${config.apiKey ?? ""}\n${config.private?.url ?? ""}`;
+    const clientKey = `${config.baseUrl}\n${config.apiKey ?? ""}\n${config.private?.url ?? ""}\n${config.tor?.proxy ?? ""}\n${config.privacyScreen}`;
     let client = clients.get(clientKey);
     if (!client) {
       if (clients.size >= 64) {
@@ -110,8 +120,11 @@ async function main(): Promise<void> {
     process.stdout.write(`${VERSION}\n`);
     return;
   }
-  if (process.argv.includes("--http") || process.env.MCP_TRANSPORT === "http") return serveHttp();
-  const server = createServer(configFromEnv());
+  const torFlag = process.argv.includes("--tor") ? true : undefined;
+  if (process.argv.includes("--http") || process.env.MCP_TRANSPORT === "http") return serveHttp(torFlag);
+  const config = configFromEnv(process.env, { transport: "stdio", tor: torFlag });
+  if (config.tor) installTorFetch(config.tor.proxy);
+  const server = createServer(config);
   await server.connect(new StdioServerTransport());
 }
 
