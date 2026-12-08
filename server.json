@@ -2,19 +2,19 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.Obscurify-ai/obscurify-mcp",
   "title": "Obscurify.ai",
-  "description": "Private access to 200+ AI models with Intel TDX E2EE, sealed confidential-VM tools, privacy screen, Tor .onion, and blind vouchers.",
+  "description": "200+ AI models: Intel TDX E2EE, sealed-VM tools, privacy screen, Tor .onion, and blind vouchers.",
   "websiteUrl": "https://obscurify.ai/?utm_source=mcp",
   "repository": {
     "url": "https://github.com/Obscurify-ai/obscurify-mcp",
     "source": "github"
   },
-  "version": "0.4.0",
+  "version": "0.4.1",
   "packages": [
     {
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "@obscurify/mcp",
-      "version": "0.4.0",
+      "version": "0.4.1",
       "transport": {
         "type": "stdio"
       },

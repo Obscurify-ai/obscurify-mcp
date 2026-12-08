@@ -1,6 +1,6 @@
 {
   "name": "@obscurify/mcp",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "MCP server for Obscurify.ai: encrypted TEE inference, sealed confidential-VM web/marketplace tools, privacy screen, Tor routing, unlinkable sessions, and blind-voucher funding across 200+ models",
   "mcpName": "io.github.Obscurify-ai/obscurify-mcp",
   "type": "module",
