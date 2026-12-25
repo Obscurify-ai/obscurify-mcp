@@ -117,6 +117,7 @@ export interface Completion {
 export interface ModelInfo {
   id: string;
   name: string;
+  providers: string[];
   context_length: number;
   input_per_million: number;
   output_per_million: number;
@@ -484,6 +485,7 @@ export class ObscurifyClient {
     type Raw = {
       id: string;
       name?: string;
+      providers?: string[];
       context_length?: number;
       decisions?: boolean;
       tools?: boolean;
@@ -499,19 +501,36 @@ export class ObscurifyClient {
     const frontierRe = (frontier.frontier_models ?? []).map(globToRegex);
     const uncensoredRe = (uncensored.uncensored_models ?? []).map(globToRegex);
     const perM = (v: number | string | undefined) => Math.round(Number(v ?? 0) * 1e6 * 1000) / 1000;
+    const cleanName = (raw: string | undefined, providers: string[]) => {
+      let rest = (raw ?? "").includes(": ") ? (raw ?? "").split(": ").slice(1).join(": ") : (raw ?? "");
+      rest = rest.trim();
+      for (const h of providers) {
+        const suffix = ` (${h})`;
+        if (rest.toLowerCase().endsWith(suffix.toLowerCase())) {
+          rest = rest.slice(0, rest.length - suffix.length).trimEnd();
+        }
+      }
+      return rest;
+    };
     const models = list.data
       .filter((m) => !m.decisions)
-      .map((m): ModelInfo => ({
-        id: m.id,
-        name: m.name ?? m.id,
-        context_length: m.context_length ?? 0,
-        input_per_million: perM(m.pricing?.prompt),
-        output_per_million: perM(m.pricing?.completion),
-        tools: Boolean(m.tools),
-        e2ee: Boolean(m.e2ee),
-        zdr: (m.categories ?? []).includes("Zero retention"),
-        plan: uncensoredRe.some((r) => r.test(m.id)) ? "pro" : frontierRe.some((r) => r.test(m.id)) ? "casual" : "any",
-      }));
+      .map((m): ModelInfo => {
+        const providers = Array.isArray(m.providers)
+          ? m.providers.map((p) => String(p ?? "").trim()).filter(Boolean)
+          : [];
+        return {
+          id: m.id,
+          name: cleanName(m.name, providers) || m.id,
+          providers,
+          context_length: m.context_length ?? 0,
+          input_per_million: perM(m.pricing?.prompt),
+          output_per_million: perM(m.pricing?.completion),
+          tools: Boolean(m.tools),
+          e2ee: Boolean(m.e2ee),
+          zdr: (m.categories ?? []).includes("Zero retention"),
+          plan: uncensoredRe.some((r) => r.test(m.id)) ? "pro" : frontierRe.some((r) => r.test(m.id)) ? "casual" : "any",
+        };
+      });
     this.modelsCache = { at: Date.now(), models };
     return models;
   }

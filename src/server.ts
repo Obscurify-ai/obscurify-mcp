@@ -229,14 +229,14 @@ export function createServer(config: Config, client = new ObscurifyClient(config
     {
       title: "List models",
       description:
-        "List Obscurify.ai chat models with their IDs, context window, price per million input/output tokens (USD), " +
+        "List Obscurify.ai chat models with their IDs, hosting providers, context window, price per million input/output tokens (USD), " +
         "tool-calling support, TEE end-to-end encryption (`e2ee`), Zero Data Retention tag (`zdr`), and the plan they need " +
-        "(any = Pay As You Go and up; casual = Basic or Pro; pro = Pro and up). Filter by name, plan, price, tool, E2EE or ZDR support. Doesn't need an API key.",
+        "(any = Pay As You Go and up; casual = Basic or Pro; pro = Pro and up). Filter by name, provider, plan, price, tool, E2EE or ZDR support. Doesn't need an API key.",
       inputSchema: {
         search: z
           .string()
           .optional()
-          .describe('Case-insensitive text to match in the model ID or name, e.g. "claude", "deepseek", "tee".'),
+          .describe('Case-insensitive text to match in the model ID, name, or hosting provider, e.g. "claude", "deepseek", "phala", "tee".'),
         plan: z
           .enum(["any", "casual", "pro"])
           .optional()
@@ -256,7 +256,12 @@ export function createServer(config: Config, client = new ObscurifyClient(config
         const total = models.length;
         if (a.search) {
           const q = a.search.toLowerCase();
-          models = models.filter((m) => m.id.toLowerCase().includes(q) || m.name.toLowerCase().includes(q));
+          models = models.filter(
+            (m) =>
+              m.id.toLowerCase().includes(q) ||
+              m.name.toLowerCase().includes(q) ||
+              m.providers.some((p) => p.toLowerCase().includes(q)),
+          );
         }
         if (a.plan === "any") models = models.filter((m) => m.plan === "any");
         if (a.plan === "casual") models = models.filter((m) => m.plan !== "pro");
@@ -268,13 +273,14 @@ export function createServer(config: Config, client = new ObscurifyClient(config
         else if (a.sort === "context") models = [...models].sort((x, y) => y.context_length - x.context_length);
         const matched = models.length;
         models = models.slice(0, a.limit ?? 60);
+        const fmtProviders = (ps: string[]) => (ps.length <= 2 ? ps.join(", ") : `${ps[0]}, ${ps[1]} +${ps.length - 2}`);
         const rows = models.map(
           (m) =>
-            `${m.id} | ${fmtCtx(m.context_length)} | $${m.input_per_million} | $${m.output_per_million} | ${m.tools ? "yes" : "no"} | ${m.e2ee ? "yes" : "no"} | ${m.zdr ? "yes" : "no"} | ${m.plan}`,
+            `${m.id} | ${fmtProviders(m.providers)} | ${fmtCtx(m.context_length)} | $${m.input_per_million} | $${m.output_per_million} | ${m.tools ? "yes" : "no"} | ${m.e2ee ? "yes" : "no"} | ${m.zdr ? "yes" : "no"} | ${m.plan}`,
         );
         const head =
           `${matched} of ${total} models match${matched > models.length ? ` (showing ${models.length}; raise limit or narrow the search)` : ""}.\n` +
-          "id | context | $/M in | $/M out | tools | e2ee | zdr | plan\n";
+          "id | providers | context | $/M in | $/M out | tools | e2ee | zdr | plan\n";
         return {
           content: [{ type: "text", text: head + rows.join("\n") }],
           structuredContent: { total, matched, models },
